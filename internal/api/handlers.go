@@ -185,7 +185,9 @@ func (h *Handler) Download(c *gin.Context) {
 // isPhotoOnlyError reports whether yt-dlp failed only because the post has no
 // video, in which case the photo fallback applies.
 func isPhotoOnlyError(out []byte) bool {
-	return strings.Contains(string(out), "There is no video in this post")
+	s := string(out)
+	return strings.Contains(s, "There is no video in this post") ||
+		strings.Contains(s, "No video formats found")
 }
 
 // servePhotos downloads a photo post with gallery-dl. A single photo is served
