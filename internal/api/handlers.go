@@ -168,9 +168,9 @@ func (h *Handler) Download(c *gin.Context) {
 		return
 	}
 
-	// Post-download size check (max 100 MB).
+	// Post-download size check (max 500 MB).
 	fi, err := os.Stat(path)
-	if err != nil || fi.Size() > 100*1024*1024 {
+	if err != nil || fi.Size() > 500*1024*1024 {
 		h.limiter.Refund(ip)
 		os.Remove(path)
 		respondError(c, http.StatusBadRequest, "file terlalu besar")
@@ -266,7 +266,7 @@ func contentTypeFor(path string) string {
 // validMediaSize accepts non-empty files up to the 100 MB limit.
 func validMediaSize(path string) bool {
 	fi, err := os.Stat(path)
-	return err == nil && fi.Size() > 0 && fi.Size() <= 100*1024*1024
+	return err == nil && fi.Size() > 0 && fi.Size() <= 500*1024*1024
 }
 
 // listMediaFiles collects regular files produced by gallery-dl, sorted for a

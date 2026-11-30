@@ -39,10 +39,9 @@ func (y *YtDlp) Download(ctx context.Context, url, outputPath string) ([]byte, e
 	args := []string{
 		"--ignore-config",       // prevent reading attacker-controlled config
 		"--no-playlist",         // prevent playlist expansion
-		"--max-downloads", "1",  // extra safety
 		"--no-warnings",
 		"--restrict-filenames",  // sanitize special chars
-		"--max-filesize", "100M",
+		"--max-filesize", "500M",
 		"--socket-timeout", "15",
 		"--retries", "3",
 		"-o", outputPath,
