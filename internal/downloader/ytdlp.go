@@ -44,10 +44,15 @@ func (y *YtDlp) Download(ctx context.Context, url, outputPath string) ([]byte, e
 		"--max-filesize", "500M",
 		"--socket-timeout", "15",
 		"--retries", "3",
+	}
+	if y.cfg.CookiesPath != "" {
+		args = append(args, "--cookies", y.cfg.CookiesPath)
+	}
+	args = append(args,
 		"-o", outputPath,
 		"--",                    // prevent argument injection
 		url,
-	}
+	)
 
 	cmd := exec.CommandContext(ctx, y.cfg.YTDLPPath, args...)
 	cmd.Dir = filepath.Dir(outputPath)

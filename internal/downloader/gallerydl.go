@@ -28,9 +28,13 @@ func (g *GalleryDl) Download(ctx context.Context, url, destDir string) ([]byte, 
 		"--retries", "2",
 		"--http-timeout", "15",
 		"-d", destDir,
-		// URL is validated (https + exact allowlist), so it can never parse as a flag.
-		url,
 	}
+	if g.cfg.CookiesPath != "" {
+		// Netscape-format cookie jar (exported from a logged-in browser).
+		args = append(args, "--cookies", g.cfg.CookiesPath)
+	}
+	// URL is validated (https + exact allowlist), so it can never parse as a flag.
+	args = append(args, url)
 
 	cmd := exec.CommandContext(ctx, g.cfg.GalleryDLPath, args...)
 	cmd.Dir = destDir
