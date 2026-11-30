@@ -3,6 +3,8 @@ package downloader
 import (
 	"context"
 	"fmt"
+	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
 
@@ -46,7 +48,12 @@ func (y *YtDlp) Download(ctx context.Context, url, outputPath string) ([]byte, e
 		"--retries", "3",
 	}
 	if y.cfg.CookiesPath != "" {
-		args = append(args, "--cookies", y.cfg.CookiesPath)
+		// yt-dlp tries to write back cookies after use; copy to the per-request
+		// temp dir so it has a writable path and the source file stays intact.
+		tmpCookies := filepath.Join(filepath.Dir(outputPath), "cookies.txt")
+		if err := copyFile(y.cfg.CookiesPath, tmpCookies); err == nil {
+			args = append(args, "--cookies", tmpCookies)
+		}
 	}
 	args = append(args,
 		"-o", outputPath,
@@ -63,4 +70,19 @@ func (y *YtDlp) Download(ctx context.Context, url, outputPath string) ([]byte, e
 		return out, fmt.Errorf("ytdlp: %w", err)
 	}
 	return out, nil
+}
+
+func copyFile(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.Create(dst)
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+	_, err = io.Copy(out, in)
+	return err
 }
