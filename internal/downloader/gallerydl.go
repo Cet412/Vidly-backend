@@ -1,0 +1,43 @@
+package downloader
+
+import (
+	"context"
+	"fmt"
+	"os/exec"
+
+	"github.com/yourusername/vidly-backend/internal/config"
+)
+
+// GalleryDl downloads photo posts (single images and carousels). yt-dlp only
+// handles video/audio, so photo-only posts fall back to this tool.
+type GalleryDl struct {
+	cfg *config.Config
+}
+
+func NewGalleryDl(cfg *config.Config) *GalleryDl {
+	return &GalleryDl{cfg: cfg}
+}
+
+// Download runs gallery-dl with hardened arguments, writing files into destDir.
+// A fixed range caps how many carousel items one request can produce.
+func (g *GalleryDl) Download(ctx context.Context, url, destDir string) ([]byte, error) {
+	args := []string{
+		"--config-ignore", // ignore attacker-controlled config files
+		"--no-mtime",
+		"--range", "1-10", // cap carousel items per request
+		"--retries", "2",
+		"--http-timeout", "15",
+		"-d", destDir,
+		// URL is validated (https + exact allowlist), so it can never parse as a flag.
+		url,
+	}
+
+	cmd := exec.CommandContext(ctx, g.cfg.GalleryDLPath, args...)
+	cmd.Dir = destDir
+
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return out, fmt.Errorf("gallery-dl: %w", err)
+	}
+	return out, nil
+}

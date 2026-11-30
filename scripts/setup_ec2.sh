@@ -21,8 +21,8 @@ if ! command -v go >/dev/null; then
 fi
 export PATH=$PATH:/usr/local/go/bin
 
-echo "==[4] Install yt-dlp =="
-python3 -m pip install --break-system-packages --upgrade yt-dlp
+echo "==[4] Install yt-dlp + gallery-dl =="
+python3 -m pip install --break-system-packages --upgrade yt-dlp gallery-dl
 
 echo "==[5] Add app user =="
 id -u vidly &>/dev/null || useradd --system --create-home --shell /bin/bash vidly
@@ -90,14 +90,14 @@ sed -i 's/^#\?PasswordAuthentication.*/PasswordAuthentication no/' $SSHD
 sed -i 's/^#\?PermitRootLogin.*/PermitRootLogin no/' $SSHD
 systemctl restart ssh
 
-echo "==[11] yt-dlp auto-refresh (daily timer) =="
+echo "==[11] Downloader auto-refresh (daily timer) =="
 cat >/etc/systemd/system/yt-dlp-update.service <<'EOF'
 [Unit]
-Description=Update yt-dlp on demand basis
+Description=Update yt-dlp + gallery-dl on demand basis
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/python3 -m pip install --break-system-packages --upgrade yt-dlp --quiet || true
+ExecStart=/usr/bin/python3 -m pip install --break-system-packages --upgrade yt-dlp gallery-dl --quiet || true
 # Failure falls back silently to previously installed version
 EOF
 cat >/etc/systemd/system/yt-dlp-update.timer <<'EOF'

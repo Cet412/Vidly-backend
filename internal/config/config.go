@@ -7,26 +7,28 @@ import (
 )
 
 type Config struct {
-	Port         string
-	AppEnv       string
-	RateLimit    int
-	RateWindow   time.Duration
-	TempDir      string
-	YTDLPPath    string
-	MaxURLLength int
-	ReadTimeout  time.Duration
-	WriteTimeout time.Duration
-	IdleTimeout  time.Duration
+	Port          string
+	AppEnv        string
+	RateLimit     int
+	RateWindow    time.Duration
+	TempDir       string
+	YTDLPPath     string
+	GalleryDLPath string
+	MaxURLLength  int
+	ReadTimeout   time.Duration
+	WriteTimeout  time.Duration
+	IdleTimeout   time.Duration
 }
 
 func Load() (*Config, error) {
 	cfg := &Config{
-		Port:         getEnv("PORT", "8080"),
-		AppEnv:       getEnv("APP_ENV", "development"),
-		RateLimit:    getEnvInt("RATE_LIMIT", 5),
-		TempDir:      getEnv("TEMP_DIR", "./tmp"),
-		YTDLPPath:    getEnv("YT_DLP_PATH", "yt-dlp"),
-		MaxURLLength: getEnvInt("MAX_URL_LENGTH", 2048),
+		Port:          getEnv("PORT", "8080"),
+		AppEnv:        getEnv("APP_ENV", "development"),
+		RateLimit:     getEnvInt("RATE_LIMIT", 5),
+		TempDir:       getEnv("TEMP_DIR", "./tmp"),
+		YTDLPPath:     getEnv("YT_DLP_PATH", "yt-dlp"),
+		GalleryDLPath: getEnv("GALLERY_DL_PATH", "gallery-dl"),
+		MaxURLLength:  getEnvInt("MAX_URL_LENGTH", 2048),
 	}
 
 	var err error

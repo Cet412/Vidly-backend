@@ -1,11 +1,12 @@
 # Vidly Backend
 
-Backend Go untuk aplikasi Android Vidly — pengunduh video dari Instagram, TikTok, dan YouTube via share-intent.
+Backend Go untuk aplikasi Android Vidly — pengunduh video dan foto dari Instagram, TikTok, dan YouTube via share-intent.
 
 ## Arsitektur
 - **Framework:** Gin
 - **Rate limiting:** token bucket in-memory, IP-based, 5 unduhan/jam (failed download tidak memakai token)
 - **Downloader:** yt-dlp wrapper (format terbaik, argumen hardened: `--ignore-config`, `--no-playlist`, `--max-downloads 1`, `--max-filesize 100M`, `--restrict-filenames`)
+- **Foto:** fallback ke gallery-dl saat post tidak berisi video; satu foto dikirim langsung, carousel (maks 10 item) dikirim sebagai satu ZIP
 - **Proxy:** Nginx + Let's Encrypt (HTTPS, HTTP dialihkan ke HTTPS)
 - **Service:** systemd (`vidly.service`)
 - **API versioning:** `/api/v1/...`
@@ -29,13 +30,13 @@ go run ./cmd/server
 curl http://localhost:8080/health
 ```
 
-Butuh `yt-dlp` terpasang lokal untuk test download penuh.
+Butuh `yt-dlp` dan `gallery-dl` terpasang lokal untuk test download penuh.
 
 ## Endpoint
 | Method | Path              | Deskripsi                                  |
 |--------|-------------------|--------------------------------------------|
 | GET    | /health           | health check (200)                         |
-| POST   | /api/v1/download  | body: `{"url": "..."}` — streaming file    |
+| POST   | /api/v1/download  | body: `{"url": "..."}` — streaming file (ZIP untuk carousel foto) |
 
 Contoh:
 ```bash

@@ -1,15 +1,20 @@
 package api
 
 import (
+	"archive/zip"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
+	"mime"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -37,18 +42,20 @@ var allowedHosts = map[string]bool{
 }
 
 type Handler struct {
-	cfg      *config.Config
-	limiter  *ratelimit.Limiter
-	ytdlp    *downloader.YtDlp
-	sem      chan struct{} // global concurrency cap
+	cfg       *config.Config
+	limiter   *ratelimit.Limiter
+	ytdlp     *downloader.YtDlp
+	gallerydl *downloader.GalleryDl
+	sem       chan struct{} // global concurrency cap
 }
 
 func NewHandler(cfg *config.Config, limiter *ratelimit.Limiter, ytdlp *downloader.YtDlp) *Handler {
 	return &Handler{
-		cfg:     cfg,
-		limiter: limiter,
-		ytdlp:   ytdlp,
-		sem:     make(chan struct{}, 2), // max 2 concurrent downloads
+		cfg:       cfg,
+		limiter:   limiter,
+		ytdlp:     ytdlp,
+		gallerydl: downloader.NewGalleryDl(cfg),
+		sem:       make(chan struct{}, 2), // max 2 concurrent downloads
 	}
 }
 
@@ -132,14 +139,14 @@ func (h *Handler) Download(c *gin.Context) {
 
 	out, err := h.ytdlp.Download(ctx, safeURL, tmpl)
 	if err != nil {
+		// yt-dlp cannot handle photo posts; fall back to gallery-dl.
+		if isPhotoOnlyError(out) {
+			h.servePhotos(c, tempDir, id, safeURL, ip)
+			return
+		}
 		h.limiter.Refund(ip)
 		// Log detail server-side only; never expose to client.
 		fmt.Printf("ytdlp failed: %s\n", redactURL(string(out)))
-		// Detect photo-only content.
-		if strings.Contains(string(out), "There is no video in this post") {
-			respondError(c, http.StatusBadRequest, "Konten ini adalah foto. Hanya video yang bisa diunduh.")
-			return
-		}
 		respondError(c, http.StatusBadGateway, "gagal mengunduh dari sumber, coba lagi nanti")
 		return
 	}
@@ -172,9 +179,161 @@ func (h *Handler) Download(c *gin.Context) {
 
 	defer os.Remove(path)
 
+	serveFile(c, path)
+}
+
+// isPhotoOnlyError reports whether yt-dlp failed only because the post has no
+// video, in which case the photo fallback applies.
+func isPhotoOnlyError(out []byte) bool {
+	return strings.Contains(string(out), "There is no video in this post")
+}
+
+// servePhotos downloads a photo post with gallery-dl. A single photo is served
+// as-is; carousels are bundled into one ZIP so the client receives one body.
+func (h *Handler) servePhotos(c *gin.Context, tempDir, id, safeURL, ip string) {
+	photoDir := filepath.Join(tempDir, "photos")
+	if err := os.MkdirAll(photoDir, 0o750); err != nil {
+		h.limiter.Refund(ip)
+		respondError(c, http.StatusInternalServerError, "terjadi kesalahan")
+		return
+	}
+
+	out, err := h.gallerydl.Download(c.Request.Context(), safeURL, photoDir)
+	if err != nil {
+		h.limiter.Refund(ip)
+		fmt.Printf("gallery-dl failed: %s\n", redactURL(string(out)))
+		respondError(c, http.StatusBadGateway, "gagal mengunduh media, coba lagi nanti")
+		return
+	}
+
+	files, err := listMediaFiles(photoDir)
+	if err != nil || len(files) == 0 {
+		h.limiter.Refund(ip)
+		fmt.Printf("gallery-dl produced no files: %v\n", err)
+		respondError(c, http.StatusBadGateway, "media tidak ditemukan")
+		return
+	}
+
+	for _, f := range files {
+		if !validMediaSize(f) {
+			h.limiter.Refund(ip)
+			respondError(c, http.StatusBadRequest, "file terlalu besar")
+			return
+		}
+	}
+
+	if len(files) == 1 {
+		serveFile(c, files[0])
+		return
+	}
+
+	zipPath := filepath.Join(tempDir, id+".zip")
+	if err := zipFiles(files, zipPath); err != nil {
+		h.limiter.Refund(ip)
+		fmt.Printf("gagal membuat zip: %v\n", err)
+		respondError(c, http.StatusInternalServerError, "terjadi kesalahan")
+		return
+	}
+	if !validMediaSize(zipPath) {
+		h.limiter.Refund(ip)
+		respondError(c, http.StatusBadRequest, "file terlalu besar")
+		return
+	}
+
+	serveFile(c, zipPath)
+}
+
+// serveFile streams a downloaded file with explicit metadata headers.
+func serveFile(c *gin.Context, path string) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		respondError(c, http.StatusInternalServerError, "terjadi kesalahan")
+		return
+	}
+	c.Header("Content-Type", contentTypeFor(path))
 	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filepath.Base(path)))
 	c.Header("Content-Length", fmt.Sprintf("%d", fi.Size()))
 	c.File(path)
+}
+
+func contentTypeFor(path string) string {
+	if ct := mime.TypeByExtension(strings.ToLower(filepath.Ext(path))); ct != "" {
+		return ct
+	}
+	return "application/octet-stream"
+}
+
+// validMediaSize accepts non-empty files up to the 100 MB limit.
+func validMediaSize(path string) bool {
+	fi, err := os.Stat(path)
+	return err == nil && fi.Size() > 0 && fi.Size() <= 100*1024*1024
+}
+
+// listMediaFiles collects regular files produced by gallery-dl, sorted for a
+// deterministic archive order and capped at 20 entries.
+func listMediaFiles(dir string) ([]string, error) {
+	var files []string
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.Type().IsRegular() {
+			files = append(files, path)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(files)
+	if len(files) > 20 {
+		files = files[:20]
+	}
+	return files, nil
+}
+
+// zipFiles bundles already-compressed media without recompression.
+func zipFiles(files []string, dest string) error {
+	out, err := os.Create(dest)
+	if err != nil {
+		return err
+	}
+	zw := zip.NewWriter(out)
+	for _, f := range files {
+		if err := addToZip(zw, f); err != nil {
+			zw.Close()
+			out.Close()
+			return err
+		}
+	}
+	if err := zw.Close(); err != nil {
+		out.Close()
+		return err
+	}
+	return out.Close()
+}
+
+func addToZip(zw *zip.Writer, path string) error {
+	src, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+
+	fi, err := src.Stat()
+	if err != nil {
+		return err
+	}
+	w, err := zw.CreateHeader(&zip.FileHeader{
+		Name:     filepath.Base(path),
+		Method:   zip.Store,
+		Modified: fi.ModTime(),
+	})
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(w, src)
+	return err
 }
 
 // validateURL parses and validates the URL against an exact host allowlist.
