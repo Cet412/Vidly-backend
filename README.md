@@ -1,11 +1,11 @@
 # Vidly Backend
 
-Backend Go untuk aplikasi Android Vidly — pengunduh video/audio dari Instagram & TikTok via share-intent.
+Backend Go untuk aplikasi Android Vidly — pengunduh video dari Instagram, TikTok, dan YouTube via share-intent.
 
 ## Arsitektur
 - **Framework:** Gin
 - **Rate limiting:** token bucket in-memory, IP-based, 5 unduhan/jam (failed download tidak memakai token)
-- **Downloader:** yt-dlp wrapper (best format, `--no-playlist`)
+- **Downloader:** yt-dlp wrapper (format terbaik, argumen hardened: `--ignore-config`, `--no-playlist`, `--max-downloads 1`, `--max-filesize 100M`, `--restrict-filenames`)
 - **Proxy:** Nginx + Let's Encrypt (HTTPS, HTTP dialihkan ke HTTPS)
 - **Service:** systemd (`vidly.service`)
 - **API versioning:** `/api/v1/...`
@@ -19,7 +19,7 @@ internal/downloader/ wrapper yt-dlp
 internal/ratelimit/  token bucket rate limiter
 internal/middleware/ structured logger + panic handler (error generik ke client)
 scripts/             setup_ec2.sh (one-time server setup)
-.github/workflows/   CI (test) + CD (deploy by branch: staging->staging, main->production)
+.github/workflows/   CI (test) + CD (deploy via AWS SSM saat push ke staging/main)
 ```
 
 ## Menjalankan lokal
@@ -44,14 +44,18 @@ curl -X POST http://localhost:8080/api/v1/download \
   -d '{"url":"https://www.tiktok.com/@user/video/123"}' -o video.mp4
 ```
 
-## GitHub Secrets (repo settings)
-| Secret          | Sumber                                    |
-|-----------------|-------------------------------------------|
-| SERVER_HOST     | IP public EC2                             |
-| SERVER_USER     | `ubuntu`                                  |
-| SERVER_SSH_KEY  | private key (.pem) khusus deploy, bukan key login utama |
+## GitHub Secrets untuk deploy (AWS SSM)
+Workflow deploy memakai AWS Systems Manager, jadi CI tidak perlu SSH key atau IP server.
 
-Workflow deploy otomatis jalan saat push ke `staging` (deploy staging) atau `main` (deploy production).
+| Secret                | Sumber                                      |
+|-----------------------|---------------------------------------------|
+| AWS_ACCESS_KEY_ID     | IAM user/role yang diizinkan `ssm:SendCommand` |
+| AWS_SECRET_ACCESS_KEY | pasangan access key di atas                 |
+| AWS_REGION            | region instance EC2 (mis. `ap-southeast-3`) |
+| EC2_INSTANCE_ID       | ID instance EC2 (mis. `i-0123456789abcdef0`) |
+
+Workflow deploy otomatis jalan saat push ke `staging` atau `main`. Instance EC2 clone repo publik,
+build binary dari branch tersebut, menukar binary, lalu restart service `vidly`.
 Deploy gagal otomatis jika `/health` tidak 200.
 
 ## Setup EC2 (step-by-step)
@@ -60,6 +64,7 @@ Deploy gagal otomatis jika `/health` tidak 200.
    - AMI: Ubuntu 22.04 LTS (Free Tier eligible)
    - Type: t2.micro
    - Key pair: buat baru `.pem`, simpan aman
+   - IAM instance profile: `AmazonSSMManagedInstanceCore` (wajib agar deploy via SSM bisa masuk)
    - Security Group:
      - SSH (22): My IP saja
      - HTTP (80): Anywhere
@@ -78,7 +83,7 @@ Deploy gagal otomatis jika `/health` tidak 200.
 ## Prioritas Keamanan yang Sudah Diimplementasi
 - HTTPS via Nginx + certbot (redirect otomatis)
 - Secret via env file, gitignored; CI pakai GitHub Secrets
-- Validasi input: URL length & whitelist host (Instagram/TikTok)
+- Validasi input: URL length & whitelist host persis (Instagram/TikTok/YouTube)
 - Error generik ke client, detail di log
 - Security Group minimal, ufw enabled, SSH key-only, root login off
 - systemd auto-restart, graceful shutdown, server timeouts
