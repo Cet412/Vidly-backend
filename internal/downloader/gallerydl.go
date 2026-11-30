@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"path/filepath"
 
 	"github.com/yourusername/vidly-backend/internal/config"
 )
@@ -30,8 +31,11 @@ func (g *GalleryDl) Download(ctx context.Context, url, destDir string) ([]byte, 
 		"-d", destDir,
 	}
 	if g.cfg.CookiesPath != "" {
-		// Netscape-format cookie jar (exported from a logged-in browser).
-		args = append(args, "--cookies", g.cfg.CookiesPath)
+		// gallery-dl writes back cookies; copy to writable temp dir.
+		tmpCookies := filepath.Join(destDir, "cookies.txt")
+		if err := copyFile(g.cfg.CookiesPath, tmpCookies); err == nil {
+			args = append(args, "--cookies", tmpCookies)
+		}
 	}
 	// URL is validated (https + exact allowlist), so it can never parse as a flag.
 	args = append(args, url)
@@ -45,3 +49,5 @@ func (g *GalleryDl) Download(ctx context.Context, url, destDir string) ([]byte, 
 	}
 	return out, nil
 }
+
+
