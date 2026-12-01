@@ -43,16 +43,24 @@ jobs:
             sudo git clone \
               --branch "${BRANCH}" \
               --depth 1 \
-              https://github.com/Cet412/vidly-backend.git \
+              https://github.com/Cet412/Vidly-backend.git \
               "${SOURCE_DIR}"
+            sudo chown -R vidly:vidly "${SOURCE_DIR}"
           else
             cd "${SOURCE_DIR}"
+            sudo git config --global --add safe.directory "${SOURCE_DIR}" 2>/dev/null || true
+            sudo git remote set-url origin https://github.com/Cet412/Vidly-backend.git 2>/dev/null || true
             sudo git fetch origin "${BRANCH}"
             sudo git checkout "${BRANCH}"
             sudo git reset --hard "origin/${BRANCH}"
           fi
 
           cd "${SOURCE_DIR}"
+
+          # git refuses to operate on a repo owned by another user (root vs vidly)
+          # unless the directory is explicitly marked safe.
+          sudo git config --global --add safe.directory "${SOURCE_DIR}" 2>/dev/null || true
+          sudo git remote set-url origin https://github.com/Cet412/Vidly-backend.git 2>/dev/null || true
 
           sudo env \
             PATH="/usr/local/go/bin:/usr/bin:/bin" \
