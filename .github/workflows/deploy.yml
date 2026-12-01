@@ -50,9 +50,11 @@ jobs:
             cd "${SOURCE_DIR}"
             sudo git config --global --add safe.directory "${SOURCE_DIR}" 2>/dev/null || true
             sudo git remote set-url origin https://github.com/Cet412/Vidly-backend.git 2>/dev/null || true
-            sudo git fetch origin "${BRANCH}"
-            sudo git checkout "${BRANCH}"
-            sudo git reset --hard "origin/${BRANCH}"
+            # Fetch the branch into FETCH_HEAD and (re)create the local branch from it.
+            # A shallow clone has no remote-tracking branch, so `git checkout staging`
+            # alone fails with "pathspec did not match".
+            sudo git fetch --depth=1 origin "${BRANCH}"
+            sudo git checkout -B "${BRANCH}" FETCH_HEAD
           fi
 
           cd "${SOURCE_DIR}"
