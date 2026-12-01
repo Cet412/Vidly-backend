@@ -3,6 +3,7 @@ package downloader
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 
@@ -31,10 +32,14 @@ func (g *GalleryDl) Download(ctx context.Context, url, destDir string) ([]byte, 
 		"-d", destDir,
 	}
 	if g.cfg.CookiesPath != "" {
-		// gallery-dl writes back cookies; copy to writable temp dir.
-		tmpCookies := filepath.Join(destDir, "cookies.txt")
-		if err := copyFile(g.cfg.CookiesPath, tmpCookies); err == nil {
-			args = append(args, "--cookies", tmpCookies)
+		// gallery-dl writes back cookies, so it needs a writable copy. Keep it in
+		// its own temp dir: destDir holds the media that gets zipped and served.
+		if cookieDir, err := os.MkdirTemp("", "vidly-cookies-*"); err == nil {
+			defer os.RemoveAll(cookieDir)
+			tmpCookies := filepath.Join(cookieDir, "cookies.txt")
+			if err := copyFile(g.cfg.CookiesPath, tmpCookies); err == nil {
+				args = append(args, "--cookies", tmpCookies)
+			}
 		}
 	}
 	// URL is validated (https + exact allowlist), so it can never parse as a flag.

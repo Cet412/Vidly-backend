@@ -2,8 +2,10 @@ package api
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -16,6 +18,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -42,11 +45,14 @@ var allowedHosts = map[string]bool{
 }
 
 type Handler struct {
-	cfg       *config.Config
-	limiter   *ratelimit.Limiter
-	ytdlp     *downloader.YtDlp
-	gallerydl *downloader.GalleryDl
-	sem       chan struct{} // global concurrency cap
+	cfg            *config.Config
+	limiter        *ratelimit.Limiter
+	ytdlp          *downloader.YtDlp
+	gallerydl      *downloader.GalleryDl
+	sem            chan struct{} // global concurrency cap
+
+	cookieAlertMu  sync.Mutex
+	lastCookieAlert time.Time
 }
 
 func NewHandler(cfg *config.Config, limiter *ratelimit.Limiter, ytdlp *downloader.YtDlp) *Handler {
@@ -144,6 +150,9 @@ func (h *Handler) Download(c *gin.Context) {
 			h.servePhotos(c, tempDir, id, safeURL, ip)
 			return
 		}
+		if isCookieError(out) {
+			h.alertCookieExpired(string(out))
+		}
 		h.limiter.Refund(ip)
 		// Log detail server-side only; never expose to client.
 		fmt.Printf("ytdlp failed: %s\n", redactURL(string(out)))
@@ -182,12 +191,82 @@ func (h *Handler) Download(c *gin.Context) {
 	serveFile(c, path)
 }
 
+// cookieAlertCooldown prevents alert spam when many requests fail with the same
+// expired-cookie condition.
+const cookieAlertCooldown = time.Hour
+
 // isPhotoOnlyError reports whether yt-dlp failed only because the post has no
 // video, in which case the photo fallback applies.
 func isPhotoOnlyError(out []byte) bool {
 	s := string(out)
 	return strings.Contains(s, "There is no video in this post") ||
 		strings.Contains(s, "No video formats found")
+}
+
+// isCookieError reports whether a downloader failure looks like an expired or
+// rejected Instagram session cookie (or aggressive rate limiting that usually
+// follows), so the operator can be alerted instead of silently failing.
+func isCookieError(out []byte) bool {
+	s := strings.ToLower(string(out))
+	patterns := []string{
+		"login required",
+		"please log in",
+		"checkpoint",
+		"challenge required",
+		"cookies are no longer valid",
+		"http error 401",
+		"http error 403",
+		"rate-limit",
+		"rate limit",
+		"please wait a few minutes",
+		"authentication",
+	}
+	for _, p := range patterns {
+		if strings.Contains(s, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// alertCookieExpired notifies the operator (log + optional webhook) that the
+// configured cookies are likely expired. Cooldown prevents alert storms.
+func (h *Handler) alertCookieExpired(reason string) {
+	h.cookieAlertMu.Lock()
+	defer h.cookieAlertMu.Unlock()
+	if time.Since(h.lastCookieAlert) < cookieAlertCooldown {
+		return
+	}
+	h.lastCookieAlert = time.Now()
+
+	msg := reason
+	if len(msg) > 300 {
+		msg = msg[:300]
+	}
+	fmt.Printf("ALERT: Instagram cookies likely expired or rejected: %s\n", redactURL(msg))
+
+	if h.cfg.AlertWebhookURL == "" {
+		return
+	}
+	go func(url, body string) {
+		payload := map[string]string{
+			"text": "Vidly alert: Instagram cookies likely expired or rejected. Check COOKIES_PATH and refresh cookies.txt. Detail: " + body,
+		}
+		b, err := json.Marshal(payload)
+		if err != nil {
+			return
+		}
+		client := &http.Client{Timeout: 10 * time.Second}
+		req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(b))
+		if err != nil {
+			return
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := client.Do(req)
+		if err == nil && resp != nil {
+			resp.Body.Close()
+		}
+	}(h.cfg.AlertWebhookURL, redactURL(msg))
 }
 
 // servePhotos downloads a photo post with gallery-dl. A single photo is served
@@ -202,6 +281,9 @@ func (h *Handler) servePhotos(c *gin.Context, tempDir, id, safeURL, ip string) {
 
 	out, err := h.gallerydl.Download(c.Request.Context(), safeURL, photoDir)
 	if err != nil {
+		if isCookieError(out) {
+			h.alertCookieExpired(string(out))
+		}
 		h.limiter.Refund(ip)
 		fmt.Printf("gallery-dl failed: %s\n", redactURL(string(out)))
 		respondError(c, http.StatusBadGateway, "gagal mengunduh media, coba lagi nanti")
@@ -271,15 +353,30 @@ func validMediaSize(path string) bool {
 	return err == nil && fi.Size() > 0 && fi.Size() <= 500*1024*1024
 }
 
-// listMediaFiles collects regular files produced by gallery-dl, sorted for a
-// deterministic archive order and capped at 20 entries.
+// mediaExtensions is the set of extensions treated as downloadable media.
+// gallery-dl may leave non-media files (cookies, metadata) in its output dir;
+// those must never be listed, zipped, or served.
+var mediaExtensions = map[string]bool{
+	".jpg":  true,
+	".jpeg": true,
+	".png":  true,
+	".gif":  true,
+	".webp": true,
+	".heic": true,
+	".mp4":  true,
+	".webm": true,
+	".mkv":  true,
+}
+
+// listMediaFiles collects regular media files produced by gallery-dl, sorted for
+// a deterministic archive order and capped at 20 entries.
 func listMediaFiles(dir string) ([]string, error) {
 	var files []string
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if d.Type().IsRegular() {
+		if d.Type().IsRegular() && mediaExtensions[strings.ToLower(filepath.Ext(path))] {
 			files = append(files, path)
 		}
 		return nil

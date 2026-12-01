@@ -14,8 +14,9 @@ type Config struct {
 	TempDir       string
 	YTDLPPath     string
 	GalleryDLPath string
-	CookiesPath   string
-	MaxURLLength  int
+	CookiesPath      string
+	AlertWebhookURL  string
+	MaxURLLength     int
 	ReadTimeout   time.Duration
 	WriteTimeout  time.Duration
 	IdleTimeout   time.Duration
@@ -29,8 +30,9 @@ func Load() (*Config, error) {
 		TempDir:       getEnv("TEMP_DIR", "./tmp"),
 		YTDLPPath:     getEnv("YT_DLP_PATH", "yt-dlp"),
 		GalleryDLPath: getEnv("GALLERY_DL_PATH", "gallery-dl"),
-		CookiesPath:   getEnv("COOKIES_PATH", ""),
-		MaxURLLength:  getEnvInt("MAX_URL_LENGTH", 2048),
+		CookiesPath:     getEnv("COOKIES_PATH", ""),
+		AlertWebhookURL: getEnv("ALERT_WEBHOOK_URL", ""),
+		MaxURLLength:   getEnvInt("MAX_URL_LENGTH", 2048),
 	}
 
 	var err error
