@@ -211,6 +211,8 @@ func isCookieError(out []byte) bool {
 	patterns := []string{
 		"login required",
 		"please log in",
+		"login page",
+		"accounts/login",
 		"checkpoint",
 		"challenge required",
 		"cookies are no longer valid",
