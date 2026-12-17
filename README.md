@@ -5,7 +5,8 @@ Backend Go untuk aplikasi Android Vidly — pengunduh video dan foto dari Instag
 ## Arsitektur
 - **Framework:** Gin
 - **Rate limiting:** token bucket in-memory, IP-based, 5 unduhan/jam (failed download tidak memakai token)
-- **Downloader:** yt-dlp wrapper (format terbaik, argumen hardened: `--ignore-config`, `--no-playlist`, `--max-downloads 1`, `--max-filesize 100M`, `--restrict-filenames`)
+- **Downloader:** yt-dlp wrapper (format terbaik, argumen hardened: `--ignore-config`, `--no-playlist`, `--max-filesize 500M`, `--restrict-filenames`)
+- **Cookies:** opsional via `COOKIES_PATH` (file Netscape) — dipakai yt-dlp & gallery-dl agar post Instagram yang butuh login bisa diunduh; disalin ke temp dir per-request agar tidak read-only error
 - **Foto:** fallback ke gallery-dl saat post tidak berisi video; satu foto dikirim langsung, carousel (maks 10 item) dikirim sebagai satu ZIP
 - **Proxy:** Nginx + Let's Encrypt (HTTPS, HTTP dialihkan ke HTTPS)
 - **Service:** systemd (`vidly.service`)
@@ -19,9 +20,29 @@ internal/config/     konfigurasi via environment variable
 internal/downloader/ wrapper yt-dlp
 internal/ratelimit/  token bucket rate limiter
 internal/middleware/ structured logger + panic handler (error generik ke client)
-scripts/             setup_ec2.sh (one-time server setup)
-.github/workflows/   CI (test) + CD (deploy via AWS SSM saat push ke staging/main)
+scripts/             setup_ec2.sh, compat_test.sh, update_tools.sh, report_issue.sh
+.github/workflows/   CI (test) + CD (deploy) + Compat Check + Tool Update
+.github/dependabot.yml  update otomatis gomod + github-actions
 ```
+
+## Pemeriksaan Kompatibilitas Rutin
+
+| Workflow | Jadwal | Fungsi |
+|----------|--------|--------|
+| **Compat Check** | Senin 09:00 WIB | Smoke test download YouTube/IG/TikTok via backend staging (Range request, hanya ~1 KB per test). Gagal → buka GitHub issue label `compat-check`; lulus setelah gagal → tutup issue otomatis |
+| **Tool Update** | Rabu 10:00 WIB | Bandingkan versi yt-dlp/gallery-dl di EC2 vs rilis GitHub terbaru. Upgrade → smoke test → **rollback otomatis** jika download rusak |
+| **Dependabot** | Sabtu 11:00 WIB | PR update otomatis untuk Go modules + versi GitHub Actions |
+
+Semua workflow juga bisa dijalankan manual via tab **Actions** → *Run workflow*.
+
+Variabel repo opsional: `TIKTOK_TEST_URL` (Settings → Secrets and variables → Variables) berisi URL video TikTok known-good untuk menyertakan TikTok dalam smoke test.
+
+Cek manual dari mana saja:
+```bash
+bash scripts/compat_test.sh
+```
+
+Issue otomatis dibuat/ditutup via script `scripts/report_issue.sh` (label `compat-check` / `tool-update`), jadi tidak ada spam issue duplikat.
 
 ## Menjalankan lokal
 ```bash

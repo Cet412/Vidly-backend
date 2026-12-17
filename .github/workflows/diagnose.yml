@@ -1,0 +1,36 @@
+name: Server Diagnose
+
+# Manual-only: run a shell command on the EC2 instance via AWS SSM.
+# Useful when SSH (port 22) is unreachable; the command runs through the
+# SSM agent on the instance.
+
+on:
+  workflow_dispatch:
+    inputs:
+      command:
+        description: "Shell command to run on EC2"
+        required: false
+        default: "sudo journalctl -u vidly -n 60 --no-pager -o cat"
+
+permissions:
+  contents: read
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: Run command on EC2
+        env:
+          AWS_REGION: ${{ secrets.AWS_REGION }}
+          EC2_INSTANCE_ID: ${{ secrets.EC2_INSTANCE_ID }}
+          CMD: ${{ inputs.command }}
+        run: bash scripts/ssm_exec.sh "$CMD"
