@@ -1,0 +1,47 @@
+name: Compat Check
+
+# Weekly smoke test of the whole download chain (backend -> yt-dlp/gallery-dl
+# -> Instagram/TikTok/YouTube). Failures open a GitHub issue; a passing run
+# after a failure closes it automatically.
+#
+# NOTE: scheduled runs only fire from the default branch (main).
+
+on:
+  schedule:
+    - cron: "0 2 * * 1" # Senin 02:00 UTC = 09:00 WIB
+  workflow_dispatch:
+
+permissions:
+  issues: write
+  contents: read
+
+jobs:
+  smoke-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run smoke tests
+        id: smoke
+        env:
+          # Optional: set a repo variable TIKTOK_TEST_URL with a stable,
+          # known-good TikTok video URL to include TikTok in the checks.
+          TIKTOK_TEST_URL: ${{ vars.TIKTOK_TEST_URL }}
+        run: |
+          set +e
+          bash scripts/compat_test.sh > /tmp/compat-result.txt 2>&1
+          CODE=$?
+          cat /tmp/compat-result.txt
+          echo "exit=$CODE" >> "$GITHUB_OUTPUT"
+
+      - name: Report failure
+        if: steps.smoke.outputs.exit != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/report_issue.sh compat-check fail /tmp/compat-result.txt "Vidly compat check failed"
+
+      - name: Report recovery
+        if: steps.smoke.outputs.exit == '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/report_issue.sh compat-check recover /tmp/compat-result.txt

@@ -1,0 +1,55 @@
+name: Tool Update
+
+# Weekly check for yt-dlp / gallery-dl updates on the EC2 instance.
+# Upgrades are smoke-tested against the staging backend and rolled back
+# automatically if downloads break.
+#
+# NOTE: scheduled runs only fire from the default branch (main).
+
+on:
+  schedule:
+    - cron: "0 3 * * 3" # Rabu 03:00 UTC = 10:00 WIB
+  workflow_dispatch:
+
+permissions:
+  issues: write
+  contents: read
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: Check and update tools
+        id: update
+        env:
+          AWS_REGION: ${{ secrets.AWS_REGION }}
+          EC2_INSTANCE_ID: ${{ secrets.EC2_INSTANCE_ID }}
+          BACKEND_URL: https://vidly-staging.ddns.net/api/v1/download
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          bash scripts/update_tools.sh > /tmp/update-result.txt 2>&1
+          CODE=$?
+          cat /tmp/update-result.txt
+          echo "exit=$CODE" >> "$GITHUB_OUTPUT"
+
+      - name: Report failure
+        if: steps.update.outputs.exit != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/report_issue.sh tool-update fail /tmp/update-result.txt "Vidly tool update failed"
+
+      - name: Report success
+        if: steps.update.outputs.exit == '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/report_issue.sh tool-update recover /tmp/update-result.txt
