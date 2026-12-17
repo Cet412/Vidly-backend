@@ -152,7 +152,9 @@ if [ -n "$NEW_FAILS" ] && [ "${#UPGRADED[@]}" -gt 0 ]; then
   # The upgrade introduced new breakage -> roll back everything we upgraded.
   echo
   echo "ROLLBACK: upgrade introduced new failures:"
-  printf '          - %s\n' $NEW_FAILS
+  printf '%s\n' "$NEW_FAILS" | while IFS= read -r line; do
+    [ -n "$line" ] && echo "          - $line"
+  done
   for pair in "${UPGRADED[@]}"; do
     pkg="${pair%%=*}"
     oldver="${pair##*=}"
@@ -169,7 +171,9 @@ if [ "$POST_CODE" -ne 0 ]; then
   echo
   echo "Upgrade applied successfully and caused no new failures."
   echo "Pre-existing failures remain (NOT caused by the upgrade):"
-  printf '          - %s\n' $POST_FAILS
+  printf '%s\n' "$POST_FAILS" | while IFS= read -r line; do
+    [ -n "$line" ] && echo "          - $line"
+  done
   echo
   echo "RESULT: FAIL (pre-existing failures; upgrade kept in place)"
   exit 1
