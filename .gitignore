@@ -3,6 +3,7 @@
 *.test
 *.out
 bin/
+instagram_cookies.txt
 
 # Environment
 .env
