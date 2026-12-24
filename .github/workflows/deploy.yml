@@ -1,10 +1,22 @@
 name: Backend Deploy
 
 on:
+  # Pola A: hanya staging yang auto-deploy ke satu EC2.
+  # main adalah snapshot rilis yang stabil dan tidak menyentuh EC2 otomatis;
+  # deploy dari main dilakukan manual via workflow_dispatch saat rilis.
   push:
     branches:
       - staging
-      - main
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: "Branch to deploy manually"
+        required: true
+        default: staging
+        type: choice
+        options:
+          - staging
+          - main
 
 jobs:
   deploy:
@@ -22,7 +34,7 @@ jobs:
         env:
           AWS_REGION: ${{ secrets.AWS_REGION }}
           EC2_INSTANCE_ID: ${{ secrets.EC2_INSTANCE_ID }}
-          DEPLOY_BRANCH: ${{ github.ref_name }}
+          DEPLOY_BRANCH: ${{ inputs.branch || github.ref_name }}
           COMMIT_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
